@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aim Lab Mini - Moving Target</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Menghilangkan seleksi teks agar tidak mengganggu permainan */
+    body {
+      user-select: none;
+      -webkit-user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-white font-sans min-h-screen flex flex-col items-center justify-center p-4">
+
+  <div class="w-full max-w-4xl flex flex-col items-center">
+    
+    <h1 class="text-4xl font-extrabold tracking-wide mb-2 text-cyan-400 drop-shadow-md">
+      AIM LAB <span class="text-white text-lg font-normal">MOVING TARGET</span>
+    </h1>
+    <p class="text-slate-400 mb-6 text-sm">Latih akurasi dan *tracking* target bergerakmu!</p>
+
+    <div class="w-full bg-slate-800 rounded-xl p-4 mb-4 border border-slate-700 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+      
+      <div class="flex gap-6 text-center mx-auto sm:mx-0">
+        <div>
+          <p class="text-xs text-slate-400 uppercase tracking-wider">Skor</p>
+          <p id="score" class="text-2xl font-bold text-green-400">0</p>
+        </div>
+        <div>
+          <p class="text-xs text-slate-400 uppercase tracking-wider">Akurasi</p>
+          <p id="accuracy" class="text-2xl font-bold text-yellow-400">100%</p>
+        </div>
+        <div>
+          <p class="text-xs text-slate-400 uppercase tracking-wider">Waktu</p>
+          <p id="timer" class="text-2xl font-bold text-cyan-400">30s</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3 mx-auto sm:mx-0 flex-wrap justify-center">
+        <select id="speedSelect" class="bg-slate-700 text-white text-sm rounded-lg p-2.5 border border-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500">
+          <option value="2">Kecepatan: Lambat</option>
+          <option value="4" selected>Kecepatan: Sedang</option>
+          <option value="7">Kecepatan: Cepat</option>
+        </select>
+
+        <select id="timeSelect" class="bg-slate-700 text-white text-sm rounded-lg p-2.5 border border-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500">
+          <option value="10">10 Detik</option>
+          <option value="30" selected>30 Detik</option>
+          <option value="60">60 Detik</option>
+        </select>
+        
+        <button id="startBtn" onclick="startGame()" class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold py-2.5 px-6 rounded-lg transition-all shadow-md hover:shadow-cyan-500/50 active:scale-95">
+          Mulai Game
+        </button>
+      </div>
+
+    </div>
+
+    <div id="gameArea" class="relative w-full h-[450px] bg-slate-950 rounded-xl border-2 border-slate-800 overflow-hidden cursor-crosshair shadow-inner">
+      
+      <div id="gameOverOverlay" class="hidden absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-10">
+        <h2 class="text-3xl font-bold text-cyan-400">WAKTU HABIS!</h2>
+        <div class="text-center text-slate-300">
+          <p id="finalScore" class="text-lg">Skor Akhir: <span class="font-bold text-white">0</span></p>
+          <p id="finalAccuracy" class="text-lg">Akurasi Akhir: <span class="font-bold text-white">0%</span></p>
+        </div>
+        <button onclick="startGame()" class="mt-2 bg-green-500 hover:bg-green-400 text-slate-950 font-bold py-2 px-6 rounded-lg transition-all active:scale-95">
+          Coba Lagi
+        </button>
+      </div>
+
+      <div id="target" onclick="hitTarget(event)" class="hidden absolute w-10 h-10 bg-red-500 rounded-full border-4 border-white shadow-[0_0_15px_rgba(239,68,68,0.8)] cursor-pointer active:scale-90"></div>
+
+    </div>
+
+  </div>
+
+  <script>
+    // Elemen DOM
+    const gameArea = document.getElementById('gameArea');
+    const target = document.getElementById('target');
+    const scoreDisplay = document.getElementById('score');
+    const accuracyDisplay = document.getElementById('accuracy');
+    const timerDisplay = document.getElementById('timer');
+    const startBtn = document.getElementById('startBtn');
+    const timeSelect = document.getElementById('timeSelect');
+    const speedSelect = document.getElementById('speedSelect');
+    const gameOverOverlay = document.getElementById('gameOverOverlay');
+    const finalScore = document.getElementById('finalScore');
+    const finalAccuracy = document.getElementById('finalAccuracy');
+
+    // Variabel Game
+    let score = 0;
+    let totalClicks = 0;
+    let timeLeft = 30;
+    let gameInterval = null;
+    let animationFrameId = null;
+    let isPlaying = false;
+
+    // Posisi & Vektor Pergerakan Target
+    let targetX = 0;
+    let targetY = 0;
+    let dx = 0; // Vektor kecepatan X
+    let dy = 0; // Vektor kecepatan Y
+    const targetSize = 40; // Ukuran target (px)
+
+    // Web Audio API untuk Sound Effect
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    
+    function playHitSound() {
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.08);
+      
+      gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.08);
+      
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.08);
+    }
+
+    // Deteksi Klik Luar Target (Miss)
+    gameArea.addEventListener('click', (e) => {
+      if (!isPlaying) return;
+      if (e.target === gameArea) {
+        totalClicks++;
+        updateAccuracy();
+      }
+    });
+
+    // Mulai Permainan
+    function startGame() {
+      score = 0;
+      totalClicks = 0;
+      timeLeft = parseInt(timeSelect.value);
+      isPlaying = true;
+
+      scoreDisplay.innerText = score;
+      accuracyDisplay.innerText = '100%';
+      timerDisplay.innerText = timeLeft + 's';
+      
+      startBtn.disabled = true;
+      startBtn.classList.add('opacity-50', 'cursor-not-allowed');
+      timeSelect.disabled = true;
+      speedSelect.disabled = true;
+      gameOverOverlay.classList.add('hidden');
+      
+      target.classList.remove('hidden');
+      
+      // Spawn awal & jalankan animasi
+      resetTargetPosition();
+      animateTarget();
+
+      // Timer Game
+      clearInterval(gameInterval);
+      gameInterval = setInterval(() => {
+        timeLeft--;
+        timerDisplay.innerText = timeLeft + 's';
+
+        if (timeLeft <= 0) {
+          endGame();
+        }
+      }, 1000);
+    }
+
+    // Mengatur Ulang Posisi dan Arah Target
+    function resetTargetPosition() {
+      const maxX = gameArea.clientWidth - targetSize;
+      const maxY = gameArea.clientHeight - targetSize;
+
+      targetX = Math.floor(Math.random() * maxX);
+      targetY = Math.floor(Math.random() * maxY);
+
+      const speed = parseFloat(speedSelect.value);
+      // Buat sudut acak untuk arah gerakan
+      const angle = Math.random() * Math.PI * 2;
+      dx = Math.cos(angle) * speed;
+      dy = Math.sin(angle) * speed;
+    }
+
+    // Animasi Pergerakan Target (Physics Engine Sederhana)
+    function animateTarget() {
+      if (!isPlaying) return;
+
+      const maxX = gameArea.clientWidth - targetSize;
+      const maxY = gameArea.clientHeight - targetSize;
+
+      // Update Posisi
+      targetX += dx;
+      targetY += dy;
+
+      // Pantulan Dinding Kiri & Kanan
+      if (targetX <= 0 || targetX >= maxX) {
+        dx = -dx;
+        targetX = Math.max(0, Math.min(targetX, maxX));
+      }
+
+      // Pantulan Dinding Atas & Bawah
+      if (targetY <= 0 || targetY >= maxY) {
+        dy = -dy;
+        targetY = Math.max(0, Math.min(targetY, maxY));
+      }
+
+      // Aplikasikan posisi ke style
+      target.style.left = `${targetX}px`;
+      target.style.top = `${targetY}px`;
+
+      // Request frame berikutnya
+      animationFrameId = requestAnimationFrame(animateTarget);
+    }
+
+    // Event Saat Target Kena Tembak
+    function hitTarget(event) {
+      if (!isPlaying) return;
+      event.stopPropagation();
+
+      playHitSound();
+      score++;
+      totalClicks++;
+
+      scoreDisplay.innerText = score;
+      updateAccuracy();
+      
+      // Pindahkan target ke lokasi & arah baru
+      resetTargetPosition();
+    }
+
+    // Update Akurasi
+    function updateAccuracy() {
+      if (totalClicks === 0) return;
+      const acc = Math.round((score / totalClicks) * 100);
+      accuracyDisplay.innerText = `${acc}%`;
+    }
+
+    // Game Selesai
+    function endGame() {
+      clearInterval(gameInterval);
+      cancelAnimationFrame(animationFrameId);
+      isPlaying = false;
+
+      target.classList.add('hidden');
+      gameOverOverlay.classList.remove('hidden');
+
+      const finalAcc = totalClicks > 0 ? Math.round((score / totalClicks) * 100) : 0;
+      finalScore.innerHTML = `Skor Akhir: <span class="font-bold text-cyan-400">${score}</span>`;
+      finalAccuracy.innerHTML = `Akurasi Akhir: <span class="font-bold text-yellow-400">${finalAcc}%</span>`;
+
+      startBtn.disabled = false;
+      startBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+      timeSelect.disabled = false;
+      speedSelect.disabled = false;
+    }
+  </script>
+</body>
+</html>
